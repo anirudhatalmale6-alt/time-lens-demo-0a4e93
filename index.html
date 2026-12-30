@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0d0a07">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Time Lens | App Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css?v=1">
+</head>
+<body>
+
+<!-- HOME -->
+<section class="home" id="home">
+  <div class="home-bg"></div>
+  <div class="home-in">
+    <div class="logo"><span class="lens"></span><b>Time Lens</b></div>
+    <h1>Point your phone.<br><em>Pick a year.</em><br>Look around.</h1>
+    <p class="sub">See any street the way it looked years ago, and turn your phone to look around like you're standing there.</p>
+    <button class="big" id="useLoc"><span>📍</span> Use my location</button>
+    <form class="search" id="searchForm" autocomplete="off">
+      <input id="searchIn" type="search" placeholder="Or search any address or place…" aria-label="Search a place">
+      <button type="submit" aria-label="Search">→</button>
+    </form>
+    <div class="results" id="results"></div>
+    <h2>Featured time trips</h2>
+    <div class="featured" id="featured"></div>
+    <p class="note">Demo build · street imagery © Google · older years depend on where Google has driven</p>
+  </div>
+</section>
+
+<!-- VIEWER -->
+<section class="viewer" id="viewer" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <div class="pano" id="panoThen"><iframe id="fThen" title="Street view in the selected year" allowfullscreen loading="eager" referrerpolicy="no-referrer-when-downgrade"></iframe><span class="ptag" id="tagThen"></span></div>
+  <div class="pano now" id="panoNow"><iframe id="fNow" title="Street view today" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe><span class="ptag" id="tagNow"></span></div>
+
+  <header class="vtop">
+    <button class="ic" id="back" aria-label="Back">‹</button>
+    <div class="place"><b id="placeName">Loading…</b><small id="placeSub"></small></div>
+    <button class="ic" id="shareBtn" aria-label="Share">⤴</button>
+  </header>
+
+  <div class="yearbadge" id="yearBadge"><b id="yearBig">----</b><small id="yearSmall"></small></div>
+
+  <div class="tools">
+    <button class="tool" id="tCompass"><span>🧭</span>Face my way<small>match where you face</small></button>
+    <button class="tool" id="tCompare"><span>◐</span>Then vs now<small>side by side</small></button>
+    <button class="tool" id="tCamera"><span>📷</span>Camera blend<small>past over live view</small></button>
+  </div>
+
+  <div class="blend" id="blendBox" hidden>
+    <span>Live</span><input type="range" id="blend" min="0" max="100" value="75" aria-label="Blend between live camera and the past"><span id="blendYear">Past</span>
+  </div>
+
+  <footer class="timeline">
+    <div class="tl-label"><span>Choose a year</span><small id="tlCount"></small></div>
+    <div class="years" id="years"></div>
+  </footer>
+
+  <div class="toast" id="toast"></div>
+</section>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-in">
+    <h3 id="sheetTitle"></h3>
+    <p id="sheetText"></p>
+    <button class="big" id="sheetOk">Got it</button>
+  </div>
+</div>
+
+<script src="app.js?v=1"></script>
+<script async src="https://maps.googleapis.com/maps/api/js?callback=onMapsReady&v=weekly&loading=async"></script>
+</body>
+</html>
