@@ -109,7 +109,7 @@ function open(loc, name, sub, hd = null, fromGps = false) {
     $('#placeName').textContent = name; $('#placeSub').textContent = d.location.description || sub || '';
     const list = (d.time || []).map((t) => ({ pano: t.pano, date: dateOf(t) })).filter((y) => y.date).sort((a, b) => a.date - b.date);
     if (!list.length) list.push({ pano: d.location.pano, date: new Date((d.imageDate || '2020-01') + '-02') });
-    years = list;
+    years = list; cur = -1;
     renderYears();
     $('#fNow').dataset.pano = '';
     if (LIVE) { ensureLive(); gThen.setPano(years[0].pano); gThen.setPov({ heading, pitch: 0 }); }
@@ -125,7 +125,22 @@ function renderYears() {
   $('#years').innerHTML = locked + years.map((y, i) => `<button class="yr" data-i="${i}"><b>${y.date.getFullYear()}</b><small>${y.date.toLocaleDateString('en-US', { month: 'short' })}${i === years.length - 1 ? ' · latest' : ''}</small></button>`).join('');
 }
 
+let warpT = null, warpRaf = null;
+function warp(fromY, toY) {
+  if (fromY === toY) return;
+  const w = $('#warp'), v = $('#viewer');
+  w.classList.remove('on'); void w.offsetWidth; w.classList.add('on'); v.classList.add('warping');
+  $('#warpSub').textContent = toY < fromY ? 'Traveling back in time…' : 'Traveling forward in time…';
+  const t0 = performance.now(), dur = 900;
+  cancelAnimationFrame(warpRaf);
+  const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); $('#warpYear').textContent = Math.round(fromY + (toY - fromY) * e); if (k < 1) warpRaf = requestAnimationFrame(step); };
+  warpRaf = requestAnimationFrame(step);
+  try { navigator.vibrate && navigator.vibrate([12, 40, 12]); } catch {}
+  clearTimeout(warpT); warpT = setTimeout(() => { v.classList.remove('warping'); w.classList.remove('on'); }, 1600);
+}
 function pick(i) {
+  const prevY = cur >= 0 && years[cur] ? years[cur].date.getFullYear() : null;
+  if (prevY != null && years[i] && i !== cur) warp(prevY, years[i].date.getFullYear());
   cur = i;
   const y = years[i], last = years[years.length - 1];
   show('#fThen', y.pano, heading);
