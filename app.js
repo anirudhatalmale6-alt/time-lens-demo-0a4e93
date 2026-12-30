@@ -275,9 +275,15 @@ async function commons(params) {
   const r = await fetch('https://commons.wikimedia.org/w/api.php?' + p); const j = await r.json();
   return Object.values((j.query && j.query.pages) || {});
 }
-async function loadPhotos() {
+let photosPromise = null;
+function loadPhotos() {
   const key = spot.lat.toFixed(3) + ',' + spot.lng.toFixed(3);
-  if (photosFor === key) return; photosFor = key; photos = [];
+  if (photosFor === key && photosPromise) return photosPromise;
+  photosFor = key; photos = [];
+  photosPromise = fetchPhotos();
+  return photosPromise;
+}
+async function fetchPhotos() {
   const set = $('#phCount'); if (set) set.textContent = 'searching…';
   try {
     let town = '';
@@ -305,7 +311,7 @@ async function loadPhotos() {
 }
 async function openPhotos() {
   $('#photos').hidden = false;
-  if (!photos.length && photosFor) { $('#phList').innerHTML = '<div class="ph-empty"><div class="spin"></div></div>'; await loadPhotos(); }
+  $('#phList').innerHTML = '<div class="ph-empty"><div class="spin"></div></div>'; await loadPhotos();
   const km = (m) => m == null ? 'in this area' : m < 1000 ? `${Math.round(m)} m away` : `${(m / 1000).toFixed(1)} km away`;
   $('#phList').innerHTML = photos.length ? photos.map((p, i) => `<button class="ph-card" data-i="${i}"><img src="${p.thumb}" alt="" loading="lazy" onerror="this.closest('.ph-card').remove()"><div><b>${p.year}</b><small>${p.title}</small><small>${km(p.dist)}</small></div></button>`).join('')
     : '<p class="ph-empty">No public archive photos are tagged at this exact spot yet. In the full app, local historical societies and users can add old photos here, and the AI years fill the gaps. Try Pensacola, Apalachicola or Times Square to see old photos.</p>';
@@ -385,3 +391,50 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' && !$
 /* keep the picture area just above the year timeline */
 function fitTimeline() { const t = document.querySelector('.timeline'); if (t) $('#viewer').style.setProperty('--tlh', t.offsetHeight + 'px'); }
 addEventListener('resize', fitTimeline); new ResizeObserver(fitTimeline).observe(document.querySelector('.timeline'));
+
+
+/* ---------- guided investor demo ---------- */
+const PCOLA = { lat: 30.4088182, lng: -87.2139477 };
+const MB = FEATURED[0];
+const byYM = (ym) => years.findIndex((y) => y.date.toISOString().slice(0, 7) === ym);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function whenOpen(name, ms = 15000) { return new Promise(async (res) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!$('#viewer').hidden && $('#placeName').textContent === name && years.length) return res(true); await wait(200); } res(false); }); }
+async function goSpot(loc, name, sub, hd) {
+  if (!$('#viewer').hidden && $('#placeName').textContent === name) return;
+  $('#photos').hidden = true; $('#photoView').hidden = true;
+  open(loc, name, sub, hd); await whenOpen(name);
+}
+const TOUR = [
+  { t: 'See any street, in any year', p: 'Time Lens lets you stand on a real street and travel back through the years. Pick a year and look around like you are standing there. Let me show you.', run: async () => { if (!$('#viewer').hidden) $('#back').click(); } },
+  { t: 'Mexico Beach, Florida · June 2015', p: 'A quiet Gulf Coast beach town. This is the real street view from 2015. Drag (or turn your phone) to look around.', run: async () => { await goSpot({ lat: MB.lat, lng: MB.lng }, MB.name, MB.sub, 120); const i = byYM('2015-06'); pick(i >= 0 ? i : 0); } },
+  { t: 'November 2018 · weeks after Hurricane Michael', p: 'The same street, one tap later. Hurricane Michael made landfall here as a Category 5 in October 2018. Sand, empty lots, moving trucks.', run: async () => { await goSpot({ lat: MB.lat, lng: MB.lng }, MB.name, MB.sub, 120); const i = byYM('2018-11'); pick(i >= 0 ? i : Math.floor(years.length / 2)); } },
+  { t: '2026 · rebuilt', p: 'And today. Every year Google has captured is one tap away, back to 2007 on busy streets.', run: async () => { await goSpot({ lat: MB.lat, lng: MB.lng }, MB.name, MB.sub, 120); pick(years.length - 1); } },
+  { t: 'Then vs now, side by side', p: 'Compare any year with today. Perfect for storm recovery, real estate and "how much has changed" moments people love to share.', run: async () => { await goSpot({ lat: MB.lat, lng: MB.lng }, MB.name, MB.sub, 120); const i = byYM('2018-11'); pick(i >= 0 ? i : 0); setCompare(true); } },
+  { t: 'Live look: turn your phone, the past turns with you', p: () => LIVE ? 'Tap "Live look" and the street follows your phone in real time, in any year. Hold it up and turn around: you are standing in 2015.' : 'In live mode the street follows your phone in real time, in any year: hold it up, turn around, and you are standing in the past. (Switches on with the Google Maps key.)', run: async () => { setCompare(false); } },
+  { t: 'Camera blend: the past over your live camera', p: 'Open the camera and slide between today\'s live view and the year you picked, right where you are standing.', run: async () => { setCompare(false); } },
+  { t: 'Real historic photos, around you', p: 'Before Street View existed, there were photographs. Time Lens finds real archive photos taken near you, here in downtown Pensacola back to the 1880s.', run: async () => { await goSpot(PCOLA, 'Plaza Ferdinand VII', 'Downtown Pensacola, Florida', 0); await loadPhotos(); openPhotos(); } },
+  { t: 'Turn toward history', p: 'Tap a photo and an arrow shows which way to turn to face where it was taken. Hold it up over your camera to line up then and now.', run: async () => { await goSpot(PCOLA, 'Plaza Ferdinand VII', 'Downtown Pensacola, Florida', 0); if (!photos.length) await loadPhotos(); if (photos.length) { $('#photos').hidden = true; openPhoto(photos[0]); } } },
+  { t: 'AI years: the 1920s, 1950s and 1970s', p: () => (CFG.aiEndpoint && KEY) ? 'For years before any camera captured a street, AI re-creates the exact view you are facing in that era, clearly labeled as a re-creation. Here is Mexico Beach in the 1950s.' : 'For years before any camera captured a street, AI re-creates the exact view you are facing in that era: period cars, storefronts and film look, clearly labeled as an AI re-creation. (Switches on with the Google AI key.)', run: async () => { closePhoto(); $('#photos').hidden = true; if (CFG.aiEndpoint && KEY) { await goSpot({ lat: MB.lat, lng: MB.lng }, MB.name, MB.sub, 120); pick(years.length - 1); recreate(ERAS[1]); } } },
+  { t: 'Who it is for', html: '<div class="biz"><div><b>🏖</b>Tourists & tour operators: historic walking tours, "then and now" spots</div><div><b>🏠</b>Real estate: a property\'s history in one tap</div><div><b>🌀</b>Insurance & disaster recovery: before and after storms</div><div><b>🏛</b>Museums, schools & historical societies</div><div><b>💰</b>Revenue: premium AI years, sponsored tours, ads, business licensing</div></div>', run: async () => { $('#aiView').hidden = true; } },
+  { t: 'Try it yourself', p: 'Tap "Use my location" to see your own street through the years, or search any address.', run: async () => { $('#aiView').hidden = true; closePhoto(); setCompare(false); if (!$('#viewer').hidden) $('#back').click(); } }
+];
+let ti = 0, tourBusy = false;
+async function tourShow(i) {
+  ti = Math.max(0, Math.min(TOUR.length - 1, i));
+  const s = TOUR[ti];
+  $('#tourStep').textContent = `Demo · ${ti + 1} of ${TOUR.length}`;
+  $('#tourTitle').textContent = s.t;
+  $('#tourText').innerHTML = s.html || (typeof s.p === 'function' ? s.p() : s.p);
+  $('#tourDots').innerHTML = TOUR.map((_, k) => `<i class="${k <= ti ? 'on' : ''}"></i>`).join('');
+  $('#tourBack').disabled = ti === 0; $('#tourNext').textContent = ti === TOUR.length - 1 ? 'Finish' : 'Next ›';
+  tourBusy = true; $('#tourNext').style.opacity = .6;
+  try { await s.run(); } catch (e) { console.warn(e); }
+  tourBusy = false; $('#tourNext').style.opacity = 1;
+}
+function tourStart() { document.body.classList.add('touring'); $('#tour').hidden = false; tourShow(0); }
+function tourEnd() { document.body.classList.remove('touring'); $('#tour').hidden = true; }
+$('#tourBtn').addEventListener('click', tourStart);
+$('#tourNext').addEventListener('click', () => { if (tourBusy) return; ti === TOUR.length - 1 ? tourEnd() : tourShow(ti + 1); });
+$('#tourBack').addEventListener('click', () => { if (!tourBusy) tourShow(ti - 1); });
+$('#tourExit').addEventListener('click', tourEnd);
+if (new URLSearchParams(location.search).has('demo')) addEventListener('load', () => setTimeout(tourStart, 400));
