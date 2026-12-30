@@ -1,0 +1,4 @@
+{
+  "rewrites": [{ "source": "/config.js", "destination": "/api/config" }],
+  "functions": { "api/recreate.js": { "maxDuration": 60 } }
+}

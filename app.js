@@ -14,6 +14,26 @@ const FEATURED = [
 let gmReady = false, sv, years = [], cur = -1, place = { name: '', sub: '' };
 let compare = false, camera = false, camStream = null;
 
+/* ---------- settings: live mode turns on when a Google Maps key is present ---------- */
+const CFG = window.TL_CONFIG || {};
+const qsKey = new URLSearchParams(location.search).get('key');
+const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+if (qsKey) store.set('tl_key', qsKey);
+const KEY = CFG.mapsKey || qsKey || store.get('tl_key');
+let LIVE = !!KEY;
+document.documentElement.classList.toggle('live', LIVE);
+window.gm_authFailure = () => {
+  // bad/blocked key: fall back to the free viewer so the app keeps working
+  LIVE = false; document.documentElement.classList.remove('live'); store.set('tl_key', '');
+  updateCompassLabel();
+  if (years.length && cur >= 0) pick(cur);
+};
+(() => {
+  const sc = document.createElement('script');
+  sc.async = true;
+  sc.src = `https://maps.googleapis.com/maps/api/js?callback=onMapsReady&v=weekly&loading=async${KEY ? '&key=' + encodeURIComponent(KEY) : ''}`;
+  document.head.appendChild(sc);
+})();
 window.onMapsReady = () => { gmReady = true; sv = new google.maps.StreetViewService(); };
 
 /* ---------- home ---------- */
@@ -54,7 +74,27 @@ function dateOf(t) { return Object.values(t).find((v) => v instanceof Date); }
 function fmt(d) { return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }); }
 let spot = null, heading = 0;
 const embed = (pano, h, p = 0) => `https://www.google.com/maps/embed?pb=!4v${Date.now()}!6m8!1m7!1s${encodeURIComponent(pano)}!2m2!1d${spot.lat}!2d${spot.lng}!3f${Math.round(h)}!4f${p}!5f0.78`;
-function show(frame, pano, h) { const f = $(frame); const u = embed(pano, h); if (f.dataset.pano === pano && f.dataset.h === String(Math.round(h))) return; f.dataset.pano = pano; f.dataset.h = String(Math.round(h)); f.src = u; }
+let gThen = null, gNow = null, syncing = false;
+function ensureLive() {
+  if (gThen || !LIVE) return;
+  const o = { addressControl: false, fullscreenControl: false, motionTracking: false, motionTrackingControl: false, zoomControl: false, panControl: false, showRoadLabels: false, enableCloseButton: false, linksControl: true, clickToGo: true };
+  gThen = new google.maps.StreetViewPanorama($('#gThen'), o);
+  gNow = new google.maps.StreetViewPanorama($('#gNow'), { ...o, linksControl: false, clickToGo: false });
+  const sync = (a, b) => a.addListener('pov_changed', () => { if (syncing || !compare) return; syncing = true; b.setPov(a.getPov()); syncing = false; });
+  sync(gThen, gNow); sync(gNow, gThen);
+}
+function show(frame, pano, h) {
+  if (LIVE) {
+    ensureLive();
+    const p = frame === '#fThen' ? gThen : gNow;
+    if (p.getPano() !== pano) { const pov = p.getPano() ? p.getPov() : { heading: h, pitch: 0 }; p.setPano(pano); p.setPov(pov); }
+    if (frame === '#fNow' && gThen.getPov()) p.setPov(gThen.getPov());
+    return;
+  }
+  const f = $(frame); const u = embed(pano, h); if (f.dataset.pano === pano && f.dataset.h === String(Math.round(h))) return; f.dataset.pano = pano; f.dataset.h = String(Math.round(h)); f.src = u;
+}
+function currentHeading() { return LIVE && gThen && gThen.getPov() ? gThen.getPov().heading : heading; }
+function currentPitch() { return LIVE && gThen && gThen.getPov() ? gThen.getPov().pitch : 0; }
 
 function open(loc, name, sub, hd = null, fromGps = false) {
   if (!gmReady) { loading('Loading maps…'); return setTimeout(() => open(loc, name, sub, hd, fromGps), 500); }
@@ -72,14 +112,16 @@ function open(loc, name, sub, hd = null, fromGps = false) {
     years = list;
     renderYears();
     $('#fNow').dataset.pano = '';
+    if (LIVE) { ensureLive(); gThen.setPano(years[0].pano); gThen.setPov({ heading, pitch: 0 }); }
     pick(0);
+    loadPhotos();
     $('#tlCount').textContent = years.length > 1 ? `${years.length} years of history here` : 'Only one year here so far';
     toast(years.length > 1 ? `Oldest view: ${fmt(years[0].date)}. Tap a year to time-travel, drag to look around.` : 'Only one year here. Try a featured spot for more history.');
   });
 }
 
 function renderYears() {
-  const locked = `<button class="yr lock" data-lock="ai"><b>1950s</b><small>AI re-creation</small></button><button class="yr lock" data-lock="photos"><b>1990s</b><small>Historic photos</small></button>`;
+  const locked = `<button class="yr era ph" data-era="photos"><b>📷 Old</b><small id="phCount">photos</small></button>${ERAS.map((e) => `<button class="yr era ai" data-era="${e.id}"><b>${e.label}</b><small>✨ AI</small></button>`).join('')}`;
   $('#years').innerHTML = locked + years.map((y, i) => `<button class="yr" data-i="${i}"><b>${y.date.getFullYear()}</b><small>${y.date.toLocaleDateString('en-US', { month: 'short' })}${i === years.length - 1 ? ' · latest' : ''}</small></button>`).join('');
 }
 
@@ -100,13 +142,13 @@ function pick(i) {
 
 $('#years').addEventListener('click', (e) => {
   const b = e.target.closest('.yr'); if (!b) return;
-  if (b.dataset.lock === 'ai') return sheet('1950s · AI re-creation', 'In the full app, years before Google Street View existed are re-created with AI from historic records and photos of this exact spot, clearly labeled as a re-creation.');
-  if (b.dataset.lock === 'photos') return sheet('1990s · Historic photos', 'In the full app, real old photos from archives, historical societies and users pop up as "windows to the past" when you aim your camera at the spot where they were taken.');
+  if (b.dataset.era === 'photos') return openPhotos();
+  if (b.dataset.era) return recreate(ERAS.find((e) => e.id === b.dataset.era));
   pick(+b.dataset.i);
 });
 
 $('#back').addEventListener('click', () => {
-  setCompare(false); setCamera(false);
+  setCompare(false); setCamera(false); setLiveLook(false);
   $('#viewer').hidden = true; $('#home').hidden = false;
   $('#fThen').src = 'about:blank'; $('#fThen').dataset.pano = ''; $('#fNow').src = 'about:blank'; $('#fNow').dataset.pano = '';
 });
@@ -141,7 +183,39 @@ async function faceMyWay() {
   pick(cur);
   toast(`Now facing ${dirs[Math.round(h / 45) % 8]}, same as your phone`);
 }
-$('#tCompass').addEventListener('click', faceMyWay);
+/* ---------- live look (keyed mode): the street turns with your phone in real time ---------- */
+let liveLook = false, lastH = null, lastP = 0;
+function onLiveOrient(e) {
+  let h = e.webkitCompassHeading != null ? e.webkitCompassHeading : (e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null ? 360 - e.alpha : null;
+  if (h == null) return;
+  h = (h + (screen.orientation ? screen.orientation.angle || 0 : 0) + 360) % 360;
+  const p = e.beta != null ? Math.max(-50, Math.min(50, e.beta - 90)) : 0;
+  if (lastH != null) { const d = ((h - lastH + 540) % 360) - 180; h = (lastH + d * .3 + 360) % 360; }
+  lastH = h; lastP = lastP + (p - lastP) * .3;
+  heading = h;
+  if (gThen) gThen.setPov({ heading: h, pitch: lastP });
+  if (gNow && compare) gNow.setPov({ heading: h, pitch: lastP });
+  updateArrow(h);
+}
+async function setLiveLook(on) {
+  if (on) {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      try { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') return sheet('Motion access needed', 'Allow motion & orientation access so the street turns with your phone.'); } catch { return; }
+    }
+    lastH = null;
+    addEventListener('deviceorientationabsolute', onLiveOrient); addEventListener('deviceorientation', onLiveOrient);
+    toast('Turn your phone to look around');
+  } else {
+    removeEventListener('deviceorientationabsolute', onLiveOrient); removeEventListener('deviceorientation', onLiveOrient);
+  }
+  liveLook = on; $('#tCompass').classList.toggle('on', on);
+}
+function updateCompassLabel() {
+  $('#tCompassLbl').textContent = LIVE ? 'Live look' : 'Face my way';
+  $('#tCompassSub').textContent = LIVE ? 'turn your phone' : 'match where you face';
+}
+updateCompassLabel();
+$('#tCompass').addEventListener('click', () => (LIVE ? setLiveLook(!liveLook) : faceMyWay()));
 
 /* ---------- compare (then vs now) ---------- */
 function setCompare(on) {
@@ -152,7 +226,8 @@ function setCompare(on) {
   $('#tCompare').classList.toggle('on', on);
   if (on) {
     if (cur === years.length - 1) pick(0); else pick(cur);
-    toast(`${years[cur].date.getFullYear()} on top, today below. Drag each one to look around.`);
+    if (LIVE) setTimeout(() => { google.maps.event.trigger(gThen, 'resize'); google.maps.event.trigger(gNow, 'resize'); gNow.setPov(gThen.getPov()); }, 80);
+    toast(LIVE ? `${years[cur].date.getFullYear()} on top, today below. Both turn together.` : `${years[cur].date.getFullYear()} on top, today below. Drag each one to look around.`);
   }
 }
 $('#tCompare').addEventListener('click', () => setCompare(!compare));
@@ -167,7 +242,7 @@ async function setCamera(on) {
     if (compare) setCompare(false);
     $('#blendBox').hidden = false;
     applyBlend();
-    faceMyWay();
+    LIVE ? setLiveLook(true) : faceMyWay();
     toast('Slide to blend the past over your live camera');
   } else {
     if (camStream) camStream.getTracks().forEach((t) => t.stop());
@@ -178,6 +253,122 @@ async function setCamera(on) {
 function applyBlend() { $('#viewer').style.setProperty('--blend', ($('#blend').value / 100).toFixed(2)); }
 $('#blend').addEventListener('input', applyBlend);
 $('#tCamera').addEventListener('click', () => setCamera(!camera));
+
+/* ---------- historic photos (public archives via Wikimedia Commons) ---------- */
+const ERAS = [
+  { id: '1920s', label: '1920s', prompt: 'the 1920s: Ford Model T era vehicles, dirt or brick road where plausible, early 20th century buildings, black and white silver gelatin photograph with scratches and grain' },
+  { id: '1950s', label: '1950s', prompt: 'the 1950s: period cars from the 1950s, era-appropriate storefronts, signage and clothing, no modern buildings, phones or LED signs, shot like a 1950s Kodachrome color photograph with soft grain' },
+  { id: '1970s', label: '1970s', prompt: 'the 1970s: 1970s cars, faded warm film colors, period signs and fashion, no modern technology, shot on 1970s 35mm film' }
+];
+let photos = [], photosFor = '';
+const toRad = (d) => d * Math.PI / 180;
+function distBear(a, b) {
+  const R = 6371e3, f1 = toRad(a.lat), f2 = toRad(b.lat), dl = toRad(b.lng - a.lng), df = toRad(b.lat - a.lat);
+  const x = Math.sin(df / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) ** 2;
+  const d = 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+  const y = Math.sin(dl) * Math.cos(f2), z = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl);
+  return { d, b: (Math.atan2(y, z) * 180 / Math.PI + 360) % 360 };
+}
+const strip = (h) => { const d = document.createElement('div'); d.innerHTML = h || ''; return d.textContent.trim(); };
+async function commons(params) {
+  const p = new URLSearchParams({ action: 'query', format: 'json', origin: '*', prop: 'imageinfo|coordinates', iiprop: 'url|extmetadata|mime', iiurlwidth: '900', iiextmetadatafilter: 'DateTimeOriginal|ObjectName|LicenseShortName|Artist|ImageDescription', ...params });
+  const r = await fetch('https://commons.wikimedia.org/w/api.php?' + p); const j = await r.json();
+  return Object.values((j.query && j.query.pages) || {});
+}
+async function loadPhotos() {
+  const key = spot.lat.toFixed(3) + ',' + spot.lng.toFixed(3);
+  if (photosFor === key) return; photosFor = key; photos = [];
+  const set = $('#phCount'); if (set) set.textContent = 'searching…';
+  try {
+    let town = '';
+    try { const rv = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&lat=${spot.lat}&lon=${spot.lng}`)).json(); const a = rv.address || {}; town = [a.city || a.town || a.village || a.county, a.state].filter(Boolean).join(' '); } catch {}
+    const lists = await Promise.all([
+      commons({ generator: 'geosearch', ggscoord: `${spot.lat}|${spot.lng}`, ggsradius: '10000', ggslimit: '400', ggsnamespace: '6' }),
+      town ? commons({ generator: 'search', gsrsearch: `${town} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '200' }) : []
+    ]);
+    const seen = new Set();
+    for (const pg of lists.flat()) {
+      if (seen.has(pg.pageid)) continue; seen.add(pg.pageid);
+      const ii = (pg.imageinfo || [])[0]; if (!ii || !/^image\/(jpeg|png|tiff|webp|gif)/.test(ii.mime || '') || !ii.thumburl) continue;
+      const md = ii.extmetadata || {};
+      const m = strip(md.DateTimeOriginal && md.DateTimeOriginal.value).match(/(1[89]\d\d)/);
+      if (!m || +m[1] >= 2000) continue;
+      const c = (pg.coordinates || [])[0];
+      const db = c ? distBear(spot, { lat: c.lat, lng: c.lon }) : null;
+      if (db && db.d > 15000) continue;
+      photos.push({ year: +m[1], title: strip(md.ObjectName && md.ObjectName.value) || pg.title.replace(/^File:|\.\w+$/g, ''), desc: strip(md.ImageDescription && md.ImageDescription.value).slice(0, 220), credit: [strip(md.Artist && md.Artist.value), strip(md.LicenseShortName && md.LicenseShortName.value)].filter(Boolean).join(' · '), thumb: ii.thumburl || ii.url, url: ii.descriptionurl, lat: c && c.lat, lng: c && c.lon, dist: db ? db.d : null, bear: db ? db.b : null });
+    }
+    photos.sort((a, b) => (a.dist == null) - (b.dist == null) || (a.dist || 0) - (b.dist || 0) || a.year - b.year);
+    photos = photos.slice(0, 40);
+  } catch { photos = []; }
+  const c = $('#phCount'); if (c) c.textContent = photos.length ? `${photos.length} found` : 'none yet';
+}
+async function openPhotos() {
+  $('#photos').hidden = false;
+  if (!photos.length && photosFor) { $('#phList').innerHTML = '<div class="ph-empty"><div class="spin"></div></div>'; await loadPhotos(); }
+  const km = (m) => m == null ? 'in this area' : m < 1000 ? `${Math.round(m)} m away` : `${(m / 1000).toFixed(1)} km away`;
+  $('#phList').innerHTML = photos.length ? photos.map((p, i) => `<button class="ph-card" data-i="${i}"><img src="${p.thumb}" alt="" loading="lazy" onerror="this.closest('.ph-card').remove()"><div><b>${p.year}</b><small>${p.title}</small><small>${km(p.dist)}</small></div></button>`).join('')
+    : '<p class="ph-empty">No public archive photos are tagged at this exact spot yet. In the full app, local historical societies and users can add old photos here, and the AI years fill the gaps. Try Pensacola, Apalachicola or Times Square to see old photos.</p>';
+}
+$('#phClose').addEventListener('click', () => { $('#photos').hidden = true; });
+$('#phList').addEventListener('click', (e) => { const b = e.target.closest('.ph-card'); if (b) openPhoto(photos[+b.dataset.i]); });
+let pvPhoto = null, pvStream = null;
+function openPhoto(p) {
+  pvPhoto = p;
+  $('#pvImg').src = p.thumb; $('#pvTitle').textContent = `${p.year} · ${p.title}`;
+  $('#pvMeta').innerHTML = `${p.desc ? p.desc + '<br>' : ''}${p.credit} · <a href="${p.url}" target="_blank" rel="noopener" style="color:var(--amber)">source</a>`;
+  $('#pvArrow').hidden = p.bear == null; $('#pvBlendY').textContent = p.year;
+  $('#photoView').hidden = false;
+  if (p.bear != null && !liveLook) startArrowCompass();
+  updateArrow(heading);
+}
+let arrowListening = false;
+function startArrowCompass() {
+  if (arrowListening) return; arrowListening = true;
+  const f = (e) => { const v = e.webkitCompassHeading != null ? e.webkitCompassHeading : (e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null ? 360 - e.alpha : null; if (v != null) updateArrow((v + 360) % 360); };
+  addEventListener('deviceorientationabsolute', f); addEventListener('deviceorientation', f);
+}
+function updateArrow(h) {
+  if (!pvPhoto || pvPhoto.bear == null || $('#photoView').hidden) return;
+  const rel = ((pvPhoto.bear - h + 540) % 360) - 180;
+  $('#pvArrow i').style.transform = `rotate(${rel}deg)`;
+  $('#pvArrowTxt').textContent = Math.abs(rel) < 20 ? 'It was taken right ahead of you' : `Turn ${rel > 0 ? 'right' : 'left'} ${Math.round(Math.abs(rel))}°`;
+}
+$('#pvClose').addEventListener('click', closePhoto);
+function closePhoto() { $('#photoView').hidden = true; $('#photoView').classList.remove('blend-on'); $('#viewer').classList.remove('photo-blend'); $('#pvBlendBox').hidden = true; if (!camera && camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; $('#cam').srcObject = null; } }
+$('#pvBlend').addEventListener('click', async () => {
+  if (!camStream) {
+    try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); $('#cam').srcObject = camStream; } catch { return sheet('Camera access needed', 'Allow camera access to hold the old photo up over your live view.'); }
+  }
+  $('#viewer').classList.add('photo-blend');
+  $('#photoView').classList.add('blend-on'); $('#pvBlendBox').hidden = false; pvBlend();
+  toast('Line up the old photo with the real street');
+});
+function pvBlend() { $('#photoView').style.setProperty('--pvb', ($('#pvBlendR').value / 100).toFixed(2)); }
+$('#pvBlendR').addEventListener('input', pvBlend);
+
+/* ---------- AI re-creation of the exact view you're looking at ---------- */
+async function recreate(era) {
+  if (!CFG.aiEndpoint || !KEY) {
+    return sheet(`${era.label} · AI re-creation`, `This turns on as soon as the Google AI key is connected. The app will take the exact view you're facing right now and re-create how this spot likely looked in the ${era.label}: period cars, storefronts and film look, clearly labeled as an AI re-creation.`);
+  }
+  const y = years[cur];
+  $('#aiImg').removeAttribute('src'); $('#aiTitle').textContent = `${place.name} · ${era.label}`; $('#aiMeta').textContent = 'Re-creating this view… this takes about 10-20 seconds';
+  $('#aiView').hidden = false; $('#aiView').insertAdjacentHTML('beforeend', '<div class="spin" id="aiSpin"></div>');
+  try {
+    const r = await fetch(CFG.aiEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pano: years[years.length - 1].pano, heading: currentHeading(), pitch: currentPitch(), era: era.id, place: place.name }) });
+    const j = await r.json();
+    if (!r.ok || !j.image) throw new Error(j.error || 'failed');
+    $('#aiImg').src = j.image;
+    $('#aiMeta').textContent = `Based on today's view of this spot, facing ${Math.round(currentHeading())}°. AI re-creation, not a real photo.`;
+  } catch (err) {
+    $('#aiMeta').textContent = 'The AI is busy right now. Tap "Try again" in a moment.';
+  } finally { const sp = $('#aiSpin'); if (sp) sp.remove(); }
+  lastEra = era;
+}
+let lastEra = null;
+$('#aiAgain').addEventListener('click', () => lastEra && recreate(lastEra));
+$('#aiClose').addEventListener('click', () => { $('#aiView').hidden = true; });
 
 /* ---------- ui helpers ---------- */
 let tt;
